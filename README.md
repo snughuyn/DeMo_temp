@@ -96,6 +96,36 @@ python eval.py
 python eval.py gpus=1 test=true
 ```
 
+## MISC teacher-target supervision on ETRI
+
+Use the ETRI preprocessing and training split for all runs. Train separate
+DeMo teachers with different seeds and the default `teacher_targets_path=null`.
+For example, train two teachers with `python train_ETRI.py seed=2024` and
+`python train_ETRI.py seed=2025`, then use their checkpoints below. The MISC
+experiments used ten teachers and six targets per agent.
+
+```sh
+python generate_teacher_targets.py --checkpoints path/to/teacher1.ckpt path/to/teacher2.ckpt --output data/teacher_targets.pt
+python train_ETRI.py model.target.teacher_targets_path=data/teacher_targets.pt
+```
+
+Use locally trained checkpoints you trust. If you override data or model
+settings, pass the same settings to generation with a separate `--override`
+for each Hydra override and reuse them for student training.
+`model.target.teacher_loss_weight` controls the weight of the added loss.
+Use `pretrained_weights=path/to/weights.ckpt` to initialize a fresh run or
+`checkpoint=path/to/last.ckpt` to resume a run.
+
+For each training agent and frame, the generator clusters the teachers'
+refined trajectories with K-means and assigns each cluster the sum of its
+member probabilities averaged across teachers. Student training adds
+confidence-weighted Smooth L1 regression for the coarse and refined
+trajectories, plus a refined-mode classification loss against the softmin of
+the per-mode average displacement. The existing ground-truth losses continue
+to supervise both heads. This adapts Sections 3.3 and 3.4 of
+[MISC](https://openaccess.thecvf.com/content/ICCV2023/papers/Ye_Bootstrap_Motion_Forecasting_With_Self-Consistent_Constraints_ICCV_2023_paper.pdf)
+to DeMo's heads.
+
 ## ⭐ Results and checkpoints
 - We provide two versions of the models: `DeMo` for [DeMo](https://arxiv.org/abs/2410.05982) itself, and `DeMo+RealMotion`, which integrates [DeMo](https://arxiv.org/abs/2410.05982) with our other work, [RealMotion](https://arxiv.org/abs/2410.06007). You can select which model to use by adjusting the first 3 rows in [config.yaml](https://github.com/fudan-zvg/DeMo/blob/main/conf/config.yaml).
 

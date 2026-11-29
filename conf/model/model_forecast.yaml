@@ -16,3 +16,5 @@ target:
   weight_decay: ${weight_decay}
   epochs: ${epochs}
   warmup_epochs: ${warmup_epochs}
+  teacher_targets_path: null
+  teacher_loss_weight: 1.0
