@@ -2,6 +2,7 @@ import torch
 import torch.nn.functional as F
 from typing import List, Tuple, Dict
 
+@torch.no_grad()
 def _bidirectional_matching(P_end: torch.Tensor, Q_end: torch.Tensor) -> List[Tuple[int, int]]:
     cost_matrix = torch.cdist(P_end, Q_end)
     _, p2q = cost_matrix.min(dim=1)
@@ -15,7 +16,6 @@ def _bidirectional_matching(P_end: torch.Tensor, Q_end: torch.Tensor) -> List[Tu
     return mutual_pairs
 
 
-@torch.no_grad()
 def compute_temporal_loss(
     out_t: Dict[str, torch.Tensor],
     out_t1: Dict[str, torch.Tensor],

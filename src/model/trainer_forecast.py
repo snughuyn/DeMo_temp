@@ -15,6 +15,7 @@ from src.utils.LaplaceNLLLoss import LaplaceNLLLoss
 from .model_forecast import ModelForecast, StreamModelForecast
 from src.utils import nll_loss_gmm_direct
 from src.utils import compute_temporal_loss 
+from src.utils.teacher_targets import teacher_target_keys, teacher_target_loss
 from collections import defaultdict
 
 class Trainer(pl.LightningModule):
@@ -26,12 +27,17 @@ class Trainer(pl.LightningModule):
         warmup_epochs: int = 10,
         epochs: int = 60,
         weight_decay: float = 1e-4,
+        teacher_targets_path: str = None,
+        teacher_loss_weight: float = 1.0,
     ) -> None:
         super(Trainer, self).__init__()
         self.warmup_epochs = warmup_epochs
         self.epochs = epochs
         self.lr = lr
         self.weight_decay = weight_decay
+        self.teacher_targets_path = teacher_targets_path
+        self.teacher_loss_weight = teacher_loss_weight
+        self.teacher_targets = None
         self.save_hyperparameters()
         self.submission_handler = SubmissionETRI()
 
@@ -66,6 +72,12 @@ class Trainer(pl.LightningModule):
         dm = getattr(self.trainer, "datamodule", None)
         if dm is not None and hasattr(dm, "pair_batch_sampler") and dm.pair_batch_sampler is not None:
             dm.pair_batch_sampler.set_epoch(self.current_epoch)
+
+    def on_train_start(self):
+        if self.teacher_targets_path and self.teacher_loss_weight:
+            self.teacher_targets = torch.load(
+                self.teacher_targets_path, map_location="cpu", weights_only=True
+            )
         
     def get_model(self, model_type):
         model_dict = {
@@ -321,6 +333,17 @@ class Trainer(pl.LightningModule):
         # ========== 1) Main Loss ==========
         out_main = self(main_batch)
         main_loss, loss_dict = self.cal_loss(out_main, main_batch)
+        distillation_loss = main_loss.new_zeros(())
+        if self.teacher_targets is not None:
+            keys = list(teacher_target_keys(main_batch))
+            try:
+                entries = [self.teacher_targets[key] for key in keys]
+            except KeyError as exc:
+                raise ValueError(f"Teacher target missing for {exc.args[0]!r}") from exc
+            targets, confidence = zip(*entries)
+            distillation_loss = teacher_target_loss(
+                out_main, torch.stack(targets).to(self.device), torch.stack(confidence).to(self.device)
+            )
 
         # ========== 2) Temporal Loss ==========
         # ✅ 안전 초기화
@@ -410,7 +433,7 @@ class Trainer(pl.LightningModule):
                     temporal_loss = temporal_loss + 0.0 * torch.stack(dummy).sum()
 
         # ========== 3) 합산 및 로깅 ==========
-        total_loss = main_loss + 0.2 * temporal_loss
+        total_loss = main_loss + 0.2 * temporal_loss + self.teacher_loss_weight * distillation_loss
 
         # ◽ 로깅 값은 모두 Tensor로, 동일 device로 맞춤 (sync_dist 안정)
         def as_tensor(x):
@@ -420,6 +443,7 @@ class Trainer(pl.LightningModule):
 
         log_tensors = {
             "total_loss":        as_tensor(total_loss),
+            "teacher_target_loss": as_tensor(distillation_loss),
             "main_loss":         as_tensor(main_loss),
             "temporal_loss":     as_tensor(temporal_loss),
             "num_matched":       as_tensor(num_matched),
